@@ -1,21 +1,12 @@
 teams:
-- name: StackOverКлоуны
-  id: 1
-- name: sigma aura
-  id: 2
-- name: RuRebyC
-  id: 3
-- name: RSC
-  id: 4
-- name: re_Ytor
-  id: 5
-- name: "null"
-  id: 6
-- name: n1shchuk1
-  id: 7
-- name: N0_captur3_flag?:_(
-  id: 8
-- name: kulikalex
-  id: 9
-- name: Hack-trickers
-  id: 10
+  - {id: 1, name: 'H@ck2;Gate'}
+  - {id: 2, name: 'l4rp3rs'}
+  - {id: 3, name: 'Одуванчики'}
+  - {id: 4, name: 'Kisix'}
+  - {id: 5, name: 'A\/\/350/\/\3_80085'}
+  - {id: 6, name: 'Совсем белый'}
+  - {id: 7, name: 'DeX0rs'}
+  - {id: 8, name: 'Vs1mLin3s'}
+  - {id: 9, name: '1nf0b3zdar1'}
+  - {id: 10, name: 'B00B13S'}
+  - {id: 11, name: 'NPC'}

@@ -1,0 +1,52 @@
+---
+- name: Cold boot the new image without internet access
+  hosts: image_builder
+  become: true
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+  tasks:
+    - ansible.builtin.import_tasks: ../ansible/ready.yml
+
+    - name: Verify the release, dependencies and empty runtime state
+      ansible.builtin.shell: |
+        set -eu
+        test "$(cat /etc/autoforcad-vulnbox)" = "{{ services_revision }}"
+        test ! -e /etc/wireguard/game.conf
+        test ! -e /etc/ssh/sshd_config.d/00-team.conf
+        if grep -q 'autoforcad-prepare' /home/ubuntu/.ssh/authorized_keys; then exit 1; fi
+        wg --version
+        systemctl is-active prometheus-node-exporter
+        test -z "$(docker ps -aq)"
+        test -z "$(docker volume ls -q)"
+      changed_when: false
+
+    - name: Start the same offline unit as the game playbook
+      ansible.builtin.systemd:
+        name: autoforcad-services.service
+        state: started
+
+    - name: Check HTTP, TCP, database readiness and each Compose service
+      ansible.builtin.shell: |
+        set -eu
+        for port in 8081 10000 8000; do
+          curl -fsSL --max-time 5 -o /dev/null "http://127.0.0.1:$port/"
+        done
+        python3 -c 'import socket; s = socket.create_connection(("127.0.0.1", 1337), 3); assert s.recv(1)'
+        docker compose exec -T db pg_isready -h /var/run/postgresql -U postgres -d control
+        for dir in /home/ubuntu/services/*/; do
+          if [ -f "$dir/docker-compose.yml" ] || [ -f "$dir/compose.yml" ]; then
+            cd "$dir"
+            expected=$(docker compose config --services | sort)
+            running=$(docker compose ps --status running --services | sort)
+            test -n "$expected"
+            test "$running" = "$expected"
+          fi
+        done
+      args:
+        chdir: /home/ubuntu/services/pwnsql
+      register: health
+      changed_when: false
+      retries: 10
+      delay: 3
+      until: health is succeeded

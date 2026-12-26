@@ -1,0 +1,3 @@
+%{ for public_key in distinct(compact([trimspace(key), fileexists(admin) ? trimspace(file(admin)) : ""])) ~}
+ubuntu:${public_key}
+%{ endfor ~}

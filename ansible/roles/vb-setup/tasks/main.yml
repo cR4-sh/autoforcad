@@ -1,43 +1,68 @@
 ---
+- name: Set the team password
+  ansible.builtin.command:
+    cmd: chpasswd
+    stdin: "ubuntu:{{ lookup('file', playbook_dir + '/vpn-configs/' + inventory_hostname + '.password') }}"
+  no_log: true
+  when: team_id is defined
 
-  - name: Derive team_id from current host
-    set_fact:
-      team_id: "{{ (inventory_hostname | regex_search('\\d+$')) | int }}"
-      
-  - name: Set hostname
-    become: true
-    ansible.builtin.hostname:
-      name: vuln-{{team_id}}
+- name: Allow password login only on private team VMs
+  ansible.builtin.copy:
+    content: |
+      {% if team_id is defined %}
+      PasswordAuthentication yes
+      {% else %}
+      PasswordAuthentication no
+      AuthenticationMethods publickey
+      PermitRootLogin no
+      {% endif %}
+    dest: /etc/ssh/sshd_config.d/00-team.conf
+    mode: '0644'
+    validate: /usr/sbin/sshd -t -f %s
+  register: ssh_login
 
-  - name: Deliver vpn configs
-    become: true
-    copy:
-      src: "vpn-configs/vuln/team-{{ team_id }}/vuln.conf"
-      dest: "/etc/wireguard/game.conf"
+- name: Reload SSH
+  ansible.builtin.systemd:
+    name: ssh
+    state: reloaded
+  when: ssh_login.changed
 
-  - name: enable wg client at boot
-    become: true
-    systemd:
-      name: wg-quick@game
-      enabled: yes
-      state: started
+- name: Start the baked services after VPN and credentials are configured
+  ansible.builtin.systemd:
+    name: autoforcad-services.service
+    enabled: true
+    state: started
+  when: box_release.stat.exists
 
-  - name: Deliver vuln services
-    copy:
-        src: services.tar
-        dest: ~/
+- name: Install team services
+  when: not box_release.stat.exists
+  become: false
+  ansible.builtin.unarchive:
+    src: "{{ services_archive | default('services.tar') }}"
+    dest: /home/ubuntu/
+    creates: /home/ubuntu/services/start_all.sh
 
-  - name: Untar
-    shell: tar -xvf ~/services.tar
-  
-  - name: Start services in background
-    become: true
-    shell: |
-      nohup bash {{home}}/services/start_all.sh > /tmp/start_all.log 2>&1 &
-    async: 0
-    poll: 0
+- name: Upload optional prebuilt Docker images
+  ansible.builtin.copy:
+    src: images.tar
+    dest: /var/cache/autoforcad-images.tar
+    mode: '0600'
+  when:
+    - not box_release.stat.exists
+    - (playbook_dir + '/images.tar') is file
+    - (services_archive | default('services.tar') | basename) == 'services.tar'
+  register: images
 
-  # - name: Start all vpns
-  #   become: true
-  #   shell: for config in /opt/*; do openvpn "$config" & done
+- name: Import images before Compose starts
+  ansible.builtin.command: docker load -i /var/cache/autoforcad-images.tar
+  when: images.changed
 
+- name: Start services and wait for Compose
+  when: not box_release.stat.exists
+  ansible.builtin.shell: bash -e services/start_all.sh >services.log 2>&1 || { tail -40 services.log; exit 1; }
+  args:
+    chdir: /home/ubuntu
+  register: services
+  retries: 1
+  delay: 5
+  until: services is succeeded

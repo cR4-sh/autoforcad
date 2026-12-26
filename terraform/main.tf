@@ -1,280 +1,111 @@
 terraform {
+  required_version = ">= 1.4"
   required_providers {
     yandex = {
-      source = "yandex-cloud/yandex"
+      source  = "registry.terraform.io/yandex-cloud/yandex"
+      version = "~> 0.271.0"
     }
     local = {
-      source = "hashicorp/local"
-      version = "2.2.0"
+      source  = "hashicorp/local"
+      version = "~> 2.5"
     }
   }
-  required_version = ">= 0.13"
+}
+
+variable "docker_image_id" {
+  description = "Private Docker image produced by ./deploy.sh image"
+  type        = string
+  default     = null
+}
+
+variable "vulnbox_image_id" {
+  description = "Private image with the prebuilt game services"
+  type        = string
+  default     = null
 }
 
 locals {
-  config = yamldecode(file("${path.module}/../ansible/group_vars/all"))
-}
-
-resource "random_password" "vulnbox" {
-  count   = local.config.team_count
-  length  = 14
-  special = false
+  config       = yamldecode(file("${path.module}/../ansible/group_vars/all"))
+  teams        = yamldecode(file("${path.module}/../ansible/teams.yml")).teams
+  ids          = range(1, local.config.team_count + 1)
+  docker_image = coalesce(var.docker_image_id, local.config.image_id)
+  images = {
+    jury       = local.config.image_id
+    forcad     = local.docker_image
+    monitoring = local.docker_image
+    vulnbox    = coalesce(var.vulnbox_image_id, local.docker_image)
+  }
+  nodes = merge({
+    jury       = "jury"
+    forcad     = "forcad"
+    monitoring = "monitoring"
+  }, { for id in local.ids : "vlnbx_${id}" => "vulnbox" })
+  jury_ip     = yandex_vpc_address.jury.external_ipv4_address[0].address
+  private_ips = { for name, vm in yandex_compute_instance.node : name => vm.network_interface[0].ip_address }
 }
 
 provider "yandex" {
-  zone = "ru-central1-b"
+  zone = local.config.zone
 }
 
-
-resource "yandex_compute_instance" "jury" {
-  name = "core"
+resource "yandex_compute_instance" "node" {
+  for_each    = local.nodes
+  name        = "autoforcad-${replace(each.key, "_", "-")}"
+  platform_id = "standard-v3"
+  zone        = local.config.zone
 
   resources {
-    cores  = 8
-    memory = 8
+    cores  = local.config.sizes[each.value].cores
+    memory = local.config.sizes[each.value].memory
   }
 
   boot_disk {
     initialize_params {
-      image_id = "fd80bm0rh4rkepi5ksdi"
-      size     = 30
+      image_id = lookup(local.config.sizes[each.value], "image_id", local.images[each.value])
+      size     = local.config.sizes[each.value].disk
       type     = "network-ssd"
     }
   }
 
   network_interface {
-    subnet_id = yandex_vpc_subnet.subnet-1.id
-    nat       = true
+    subnet_id      = each.key == "jury" ? yandex_vpc_subnet.public.id : yandex_vpc_subnet.private.id
+    nat            = each.key == "jury"
+    nat_ip_address = each.key == "jury" ? local.jury_ip : null
+    security_group_ids = [
+      yandex_vpc_security_group.node[each.key == "jury" ? "jury" : "private"].id
+    ]
+    ip_address = each.key == "jury" ? local.router : each.key == "monitoring" ? local.monitor : null
   }
 
   metadata = {
-    ssh-keys = "ubuntu:${file("~/.ssh/id_rsa.pub")}"
-  }
-#  scheduling_policy {
-#   preemptible = true
- # }
-}
-
-resource "yandex_compute_instance" "vboxcore" {
-  name = "vulnbox-core-${count.index}"
-  count = local.config.team_count
-
-  resources {
-    cores  = 2
-    memory = 2
-  }
-
-  boot_disk {
-    initialize_params {
-      image_id = "fd80bm0rh4rkepi5ksdi"
-      size     = 25
-      type     = "network-ssd"
-    }
-  }
-
-  network_interface {
-    subnet_id = yandex_vpc_subnet.subnet-1.id
-    nat       = true
-  }
-
-  metadata = {
-    ssh-keys = "ubuntu:${file("~/.ssh/id_rsa.pub")}"
-  }
-
-#  scheduling_policy {
-#   preemptible = true
- # }
-}
-
-resource "yandex_compute_instance" "player" {
-  name = "player-core-${count.index}"
-  count = local.config.team_count
-
-  resources {
-    cores  = 2
-    memory = 2
-  }
-
-  boot_disk {
-    initialize_params {
-      image_id = "fd80bm0rh4rkepi5ksdi"
-      size     = 25
-      type     = "network-ssd"
-    }
-  }
-
-  network_interface {
-    subnet_id = yandex_vpc_subnet.subnet-1.id
-    nat       = true
-  }
-
-  metadata = {
-    ssh-keys = "ubuntu:${file("~/.ssh/id_rsa.pub")}"
-  }
-#  scheduling_policy {
-#   preemptible = true
- # }
-}
-
-resource "yandex_compute_instance" "vulnbox" {
-  name = "vulnbox-${count.index + 1}"
-  count = local.config.team_count
-
-  resources {
-    cores  = 4
-    memory = 8
-  }
-
-  boot_disk {
-    initialize_params {
-      image_id = "fd80bm0rh4rkepi5ksdi"
-      size     = 70
-      type     = "network-ssd"
-    }
-  }
-
-  network_interface {
-    subnet_id = yandex_vpc_subnet.subnet-1.id
-    nat       = true
-  }
-
-  metadata = {
-    user-data = <<-CLOUDCFG
-      #cloud-config
-      ssh_pwauth: true
-      users:
-        - name: ubuntu
-          sudo: ALL=(ALL) NOPASSWD:ALL
-          shell: /bin/bash
-          lock_passwd: false
-          ssh_authorized_keys:
-          - ${file("~/.ssh/id_rsa.pub")}
-      chpasswd:
-        expire: false
-        list: |
-          ubuntu:${random_password.vulnbox[count.index].result}
-    CLOUDCFG
-    ssh-keys = "ubuntu:${file("~/.ssh/id_rsa.pub")}"
-  }
-
-#  scheduling_policy {
-#   preemptible = true
- # }
-}
-
-resource "yandex_compute_instance" "forcad" {
-  name = "forcad"
-  #platform_id = "standard-v2"
-
-  resources {
-    cores  = 32
-    memory = 32
-  }
-
-  boot_disk {
-    initialize_params {
-      image_id = "fd80bm0rh4rkepi5ksdi"
-      size     = 80
-      type     = "network-ssd"
-    }
-  }
-
-  network_interface {
-    subnet_id = yandex_vpc_subnet.subnet-1.id
-    nat       = true
-  }
-
-  metadata = {
-    ssh-keys = "ubuntu:${file("~/.ssh/id_rsa.pub")}"
-  }
-  
-#  scheduling_policy {
-#   preemptible = true
- # }
-}
-
-resource "yandex_compute_instance" "monitoring" {
-  name = "monitoring"
-
-  resources {
-    cores  = 2
-    memory = 2
-  }
-
-  boot_disk {
-    initialize_params {
-      image_id = "fd80bm0rh4rkepi5ksdi"
-      size     = 20
-      type     = "network-ssd"
-    }
-  }
-
-  network_interface {
-    subnet_id = yandex_vpc_subnet.subnet-1.id
-    nat       = true
-  }
-
-  metadata = {
-    ssh-keys = "ubuntu:${file("~/.ssh/id_rsa.pub")}"
-  }
-  
-#  scheduling_policy {
-#   preemptible = true
- # }
-}
-
-resource "yandex_vpc_network" "network-1" {
-  name = "network1"
-}
-
-resource "yandex_vpc_subnet" "subnet-1" {
-  name           = "subnet1"
-  zone           = "ru-central1-b"
-  network_id     = yandex_vpc_network.network-1.id
-  v4_cidr_blocks = ["192.168.10.0/24"]
-}
-
-resource "null_resource" "delay" {
-  provisioner "local-exec" {
-    command = "sleep 180"
+    ssh-keys = trimspace(templatefile("${path.module}/ssh-keys.tftpl", {
+      key   = file(pathexpand("${local.config.key}.pub"))
+      admin = "${path.module}/../ansible/admin.pub"
+    }))
   }
 }
-
 
 resource "local_file" "inventory" {
-  depends_on = [null_resource.delay]
-  filename = "${path.module}/../ansible/hosts"
-  file_permission  = "0644"
-
+  filename        = "${path.module}/../ansible/hosts"
+  file_permission = "0600"
   content = templatefile("${path.module}/inventory.tpl", {
-    vulnbox_core_addrs = yandex_compute_instance.vboxcore[*].network_interface[0].nat_ip_address
-    jury_core_address = yandex_compute_instance.jury.network_interface[0].nat_ip_address
-    player_core_addrs = yandex_compute_instance.player[*].network_interface[0].nat_ip_address
-    forcad_address = yandex_compute_instance.forcad.network_interface[0].nat_ip_address
-    monitoring_address = yandex_compute_instance.monitoring.network_interface[0].nat_ip_address
-    vulnbox_addrs = yandex_compute_instance.vulnbox[*].network_interface[0].nat_ip_address
-    vulnbox_passwords = random_password.vulnbox[*].result
-    
-
+    public = local.jury_ip
+    ips    = local.private_ips
+    ids    = local.ids
   })
-
-  # provisioner "local-exec" {
-  #   command = "ANSIBLE_CONFIG=${path.module}/../ansible/ansible.cfg ansible-playbook ${path.module}/../ansible/playbook.yml"
-  # }
 }
 
-output "external_ip_address_jury" {
-  value = yandex_compute_instance.jury.network_interface.0.nat_ip_address
+resource "local_file" "ssh" {
+  filename        = "${path.module}/../ansible/ssh_config"
+  file_permission = "0600"
+  content = templatefile("${path.module}/ssh_config.tpl", {
+    public = local.jury_ip
+    ips    = local.private_ips
+    key    = pathexpand(local.config.key)
+    dir    = abspath("${path.module}/../ansible")
+  })
 }
 
-output "external_ip_addresses_vulnbox" {
-  value = yandex_compute_instance.vulnbox[*].network_interface.0.nat_ip_address
-}
-
-output "external_ip_address_player" {
-  value = yandex_compute_instance.player[*].network_interface.0.nat_ip_address
-}
-
-output "external_ip_address_monitoring" {
-  value = yandex_compute_instance.monitoring.network_interface.0.nat_ip_address
+output "jury_ip" {
+  value = local.jury_ip
 }

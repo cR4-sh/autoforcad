@@ -1,0 +1,95 @@
+---
+- name: Start the prepared game
+  hosts: forcad
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    directory: /home/ubuntu/ForcAD_v1.5.0-rc-1
+  tasks:
+    - name: Check whether PostgreSQL has already been initialized
+      ansible.builtin.stat:
+        path: "{{ directory }}/docker_volumes/postgres/data/PG_VERSION"
+      register: database
+
+    - name: Set the first round immediately before database initialization
+      ansible.builtin.lineinfile:
+        path: "{{ directory }}/config.yml"
+        regexp: '^  start_time:'
+        line: '  start_time: {{ game_start }}'
+      when: not database.stat.exists
+      diff: false
+
+    - name: Start ForcAD
+      ansible.builtin.command: /home/ubuntu/venv/bin/python control.py start
+      args:
+        chdir: "{{ directory }}"
+
+    - name: Wait for the game API
+      ansible.builtin.uri:
+        url: http://127.0.0.1/api/client/config/
+      register: game
+      until: game.status == 200 and game.json.start_time is defined
+      retries: 48
+      delay: 3
+
+    - ansible.builtin.debug:
+        msg: "First round {{ game.json.start_time }}"
+
+    # ForcAD 1.5.0-rc-1 clears Redis after creating the round-zero scoreboard.
+    - name: Publish the initial standings while waiting for the first round
+      tags: [scoreboard]
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose-base.yml exec -T ticker python3 -
+        chdir: "{{ directory }}"
+        stdin: |
+          from lib import storage
+          from lib.helpers import events
+          from lib.storage.keys import CacheKeys
+
+          cfg = storage.game.get_db_game_config()
+          if not cfg.game_running and cfg.real_round == 0 and storage.game.get_cached_game_state() is None:
+              state = storage.game.construct_game_state_from_db(0)
+              if not state.team_tasks:
+                  raise RuntimeError("Initial team scores missing")
+              if storage.utils.RedisStorage.get().set(CacheKeys.game_state(), state.to_json(), nx=True):
+                  events.init_scoreboard()
+                  print("Scoreboard initialized")
+      register: scoreboard
+      changed_when: "'Scoreboard initialized' in scoreboard.stdout"
+      until: scoreboard.rc == 0
+      retries: 10
+      delay: 2
+
+    - name: Read the team tokens by game address
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - -f
+          - docker-compose-base.yml
+          - exec
+          - -T
+          - postgres
+          - psql
+          - -U
+          - forcad
+          - -d
+          - forcad
+          - -Atc
+          - SELECT json_object_agg(ip, token) FROM teams
+        chdir: "{{ directory }}"
+      register: tokens
+      changed_when: false
+      no_log: true
+
+    - name: Save team tokens on the controller
+      delegate_to: localhost
+      become: false
+      ansible.builtin.copy:
+        content: "{{ tokens.stdout | from_json | to_nice_json }}"
+        dest: "{{ playbook_dir }}/vpn-configs/tokens.json"
+        mode: '0600'
+      no_log: true
+
+- ansible.builtin.import_playbook: kits.yml

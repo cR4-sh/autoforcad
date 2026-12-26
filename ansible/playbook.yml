@@ -1,149 +1,75 @@
 ---
-- name: Install wg on servers
+- ansible.builtin.import_playbook: kits.yml
+
+- name: Configure the game infrastructure in parallel
   hosts: all
-  remote_user: ubuntu
   become: true
-  become_method: sudo
   gather_facts: false
-  serial: 30
-
-  pre_tasks:
-    - name: Wait for SSH connection to be available with retries
-      ansible.builtin.wait_for_connection:
-        timeout: "{{ connection_timeout | default(30) }}"
-        connect_timeout: "{{ connection_timeout | default(30) }}"
-      retries: "{{ connection_retries | default(20) }}"
-      delay: "{{ connection_delay | default(20) }}"
-      register: connection_wait_result
-      until: connection_wait_result.failed == false
-      ignore_errors: true
-
-  roles:
-    - common-setup
-
-- name: Setup jury core server
-  hosts: jury
-  remote_user: ubuntu
-  become: true
-  become_method: sudo
+  strategy: free
   vars:
-    vpn_octets: "10.10.10"
-    host_start: 11
-    role_offsets:
-      player_core: 1
-      vulnbox_core: 2
-    stride_per_team: "{{ (role_offsets | length) }}"
+    packages:
+      jury: [wireguard-tools, nftables]
+      forcad: [wireguard-tools, docker.io, docker-compose-v2, docker-buildx, python3-venv, unzip]
+      monitoring: [prometheus, docker.io, docker-compose-v2]
+      vulnbox: [wireguard-tools, docker.io, docker-compose-v2, docker-buildx]
+    node_type: "{{ 'vulnbox' if 'vulnboxes' in group_names else inventory_hostname }}"
+    wg_name: "{{ 'wg0' if inventory_hostname == 'jury' else 'game' }}"
+  tasks:
+    - ansible.builtin.import_tasks: ready.yml
 
-  pre_tasks:
-    - name: Wait for SSH connection to be available with retries
-      ansible.builtin.wait_for_connection:
-        timeout: "{{ connection_timeout | default(30) }}"
-        connect_timeout: "{{ connection_timeout | default(30) }}"
-      retries: "{{ connection_retries | default(20) }}"
-      delay: "{{ connection_delay | default(20) }}"
-      register: connection_wait_result
-      until: connection_wait_result.failed == false
-      ignore_errors: true
+    - name: Install packages
+      when: not (box_release.stat.exists | default(false))
+      ansible.builtin.apt:
+        name: "{{ packages[node_type] + ['prometheus-node-exporter'] }}"
+        update_cache: true
+        cache_valid_time: 3600
+        lock_timeout: 300
+        install_recommends: false
+      register: packages_result
+      retries: 3
+      delay: 5
+      until: packages_result is succeeded
 
-  roles:
-    - jury-setup
-    - exporter-setup
+    - name: Configure forwarding before starting the hub
+      ansible.builtin.include_role:
+        name: jury-setup
+      when: inventory_hostname == 'jury'
 
-- name: Setup core servers in parallel
-  hosts: player_core_*,vulnbox_core_*
-  become: true
-  strategy: free
+    - name: Configure WireGuard
+      when: inventory_hostname != 'monitoring'
+      block:
+        - name: Install only this VM's config
+          ansible.builtin.copy:
+            src: "vpn-configs/{{ inventory_hostname }}.conf"
+            dest: "/etc/wireguard/{{ wg_name }}.conf"
+            mode: '0600'
+          register: tunnel
+          diff: false
 
-  pre_tasks:
-    - name: Wait for SSH connection to be available with retries
-      ansible.builtin.wait_for_connection:
-        timeout: "{{ connection_timeout | default(30) }}"
-        connect_timeout: "{{ connection_timeout | default(30) }}"
-      retries: "{{ connection_retries | default(20) }}"
-      delay: "{{ connection_delay | default(20) }}"
-      register: connection_wait_result
-      until: connection_wait_result.failed == false
-      ignore_errors: true
+        - name: Activate WireGuard
+          ansible.builtin.systemd:
+            name: "wg-quick@{{ wg_name }}"
+            enabled: true
+            state: "{{ 'restarted' if tunnel.changed else 'started' }}"
 
-  roles:
-    - { role: player-setup,  when: inventory_hostname is match('^player_core_') }
-    - { role: vulnbox-setup, when: inventory_hostname is match('^vulnbox_core_') }
-    - exporter-setup
+    - name: Configure the services
+      ansible.builtin.include_role:
+        name: "{{ service_roles[node_type] }}"
+      tags: [forcad_cli]
+      vars:
+        service_roles:
+          vulnbox: vb-setup
+          forcad: forcad-setup
+          monitoring: prometheus-setup
+      when: inventory_hostname != 'jury'
 
-
-- name: Configure vulnboxes
-  strategy: free
-  hosts:
-    - vlnbx_*
-  remote_user: ubuntu
-  become_method: sudo
-
-  pre_tasks:
-    - name: Wait for SSH connection to be available with retries
-      ansible.builtin.wait_for_connection:
-        timeout: "{{ connection_timeout | default(30) }}"
-        connect_timeout: "{{ connection_timeout | default(30) }}"
-      retries: "{{ connection_retries | default(20) }}"
-      delay: "{{ connection_delay | default(20) }}"
-      register: connection_wait_result
-      until: connection_wait_result.failed == false
-      ignore_errors: true
-
-  roles:
-    - docker-install
-    - vb-setup
-
-
-- name: Generate archives
-  hosts: localhost
-  
-  roles:
-    - archives
-
-- name: Setup Prometheus and Grafana
-  hosts:
-    - monitoring
-  remote_user: ubuntu
-  become: true
-  become_method: sudo
-
-  pre_tasks:
-    - name: Wait for SSH connection to be available with retries
-      ansible.builtin.wait_for_connection:
-        timeout: "{{ connection_timeout | default(30) }}"
-        connect_timeout: "{{ connection_timeout | default(30) }}"
-      retries: "{{ connection_retries | default(20) }}"
-      delay: "{{ connection_delay | default(20) }}"
-      register: connection_wait_result
-      until: connection_wait_result.failed == false
-      ignore_errors: true
-
-  roles:
-    - prometheus-setup
-    - docker-install
-    - grafana-setup
-
-- name: Configure forcad
-  hosts:
-    - forcad
-  remote_user: ubuntu
-  become_method: sudo
-
-  pre_tasks:
-    - name: Wait for SSH connection to be available with retries
-      ansible.builtin.wait_for_connection:
-        timeout: "{{ connection_timeout | default(30) }}"
-        connect_timeout: "{{ connection_timeout | default(30) }}"
-      retries: "{{ connection_retries | default(20) }}"
-      delay: "{{ connection_delay | default(20) }}"
-      register: connection_wait_result
-      until: connection_wait_result.failed == false
-      ignore_errors: true
-
-  roles:
-    - docker-install
-    - exporter-setup
-    - forcad-setup
-
-
-
+- name: Verify the checker route to every box
+  hosts: forcad
+  gather_facts: false
+  tasks:
+    - name: Check SSH over the game network
+      ansible.builtin.wait_for:
+        host: "10.80.{{ hostvars[item].team_id }}.2"
+        port: 22
+        timeout: 30
+      loop: "{{ groups.vulnboxes }}"

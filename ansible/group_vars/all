@@ -1,44 +1,15 @@
-#ssh private key
-key: ~/.ssh/id_rsa
-
-#remote home directory
-home: /home/ubuntu/
-
-
-# count options
-team_count: 10
+team_count: 11
 players_count: 10
-client_base_dir: "/etc/wireguard/client"
-server_parts_dir: "/etc/wireguard/server"
-wg_dir: "/etc/wireguard"
-keepalive_seconds: 25
-wg_interface: wg0
-lan: jury_net
 
+zone: ru-central1-a
+key: ~/.ssh/id_ed25519
+# Ubuntu 22.04 LTS. Pin the image so a new release won't replace running VMs.
+image_id: fd85poejtcmddbfgkqkr
+sizes:
+  jury:       {cores: 16, memory: 16, disk: 30}
+  forcad:     {cores: 16, memory: 16, disk: 80}
+  monitoring: {cores: 2,  memory: 2,  disk: 20}
+  vulnbox:    {cores: 4,  memory: 4,  disk: 70}
 
-
-# network control vars
-lan_subnet: 10.10.10.0/24
-vuln_supernet: 10.80.0.0/14
-vuln_host_suffix: 2
-jury_host: jury
-
-
-
-#ForcAD
-juryvpnpath: vpn-configs/jury/forcad.conf
-
-
-# Archives for teams
-release_root: "./release"
-player_cfg_root: "./vpn-configs/player"
-vuln_cfg_root:   "./vpn-configs/vuln"
-teams_file: "./teams.yml"
-
-# Grafana configuration
-grafana_admin_password: "gaygaysex"
-
-# Connection retry configuration
-connection_retries: 20
-connection_delay: 20
-connection_timeout: 30
+# Moscow time for the first round, applied on initial database setup.
+game_start: '2026-12-25 16:00:00'

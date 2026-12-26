@@ -1,0 +1,50 @@
+---
+- name: Open the game network once at the configured first round
+  hosts: jury
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Check that the first round is still ahead
+      ansible.builtin.shell: |
+        test "$(date -d '{{ game_start }}' +%s)" -gt "$(date +%s)"
+      environment:
+        TZ: Europe/Moscow
+      changed_when: false
+
+    - name: Check the rules without opening the network
+      ansible.builtin.command: nft -c -f /etc/wireguard/open.nft
+      changed_when: false
+
+    - name: Install the one-shot opening service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/autoforcad-open.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Open cross-team traffic for the first ForcAD round
+          After=wg-quick@wg0.service
+          Requisite=wg-quick@wg0.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/sbin/nft -f /etc/wireguard/open.nft
+
+    - name: Set the Moscow time for the first round
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/autoforcad-open.timer
+        mode: '0644'
+        content: |
+          [Timer]
+          OnCalendar={{ game_start }} Europe/Moscow
+          AccuracySec=100ms
+          RandomizedDelaySec=0
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Arm the timer on the router
+      ansible.builtin.systemd:
+        name: autoforcad-open.timer
+        enabled: true
+        state: restarted
+        daemon_reload: true

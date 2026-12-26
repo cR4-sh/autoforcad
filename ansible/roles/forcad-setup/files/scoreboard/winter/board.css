@@ -1,0 +1,31 @@
+@font-face {
+  font-family: Montserrat;
+  font-weight: 500;
+  src: url(montserrat-latin-500-normal.woff2) format("woff2");
+}
+@font-face {
+  font-family: Montserrat;
+  font-weight: 500;
+  src: url(montserrat-cyrillic-500-normal.woff2) format("woff2");
+  unicode-range: U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+@font-face {
+  font-family: "Font Awesome 5 Free";
+  font-weight: 900;
+  src: url(fa-solid-900.woff2) format("woff2");
+}
+.fas { font: 900 1em/1 "Font Awesome 5 Free"; }
+.fa-info-circle::before { content: "\f05a"; }
+.fa-flag::before { content: "\f024"; }
+.fa-edit::before { content: "\f044"; }
+
+body { font: 500 16px/1.25 Montserrat, sans-serif; font-synthesis: none; }
+#snow { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+#app { position: relative; }
+#app .topbar { padding: .8em; }
+#app .topbar a { color: #551a8b; }
+#app .progress-bar { background-color: #ad4fae; }
+.table > .row:first-child { background: #ffffff80; }
+.table .team-row { overflow-wrap: anywhere; }
+.table .info { cursor: help; }
+.table .info:focus .tooltip { opacity: 1; z-index: 1; }

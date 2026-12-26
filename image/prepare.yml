@@ -1,0 +1,67 @@
+---
+- name: Prepare the disposable Docker image builder
+  hosts: image_builder
+  become: true
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+  tasks:
+    - ansible.builtin.import_tasks: ../ansible/ready.yml
+
+    - name: Install packages for this image
+      ansible.builtin.apt:
+        name: "{{ docker_packages + (box_packages if services_archive is defined else []) }}"
+        install_recommends: false
+        update_cache: true
+        lock_timeout: 300
+        policy_rc_d: 101
+      vars:
+        docker_packages: [docker.io, docker-compose-v2, docker-buildx]
+        box_packages: [wireguard-tools, prometheus-node-exporter]
+
+    - name: Enable Docker on first boot
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+
+    - name: Verify the CLI and plugins
+      ansible.builtin.shell: |
+        set -e
+        docker --version
+        docker compose version
+        docker buildx version
+      changed_when: false
+
+    - ansible.builtin.import_tasks: services.yml
+      when: services_archive is defined
+
+    - name: Stop Docker before removing the builder identifiers
+      tags: [seal]
+      ansible.builtin.command: systemctl stop docker.socket docker.service containerd.service
+
+    - name: Keep the images and discard machine-specific Docker state
+      tags: [seal]
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /root/.docker
+        - /var/lib/docker/engine-id
+        - /var/lib/docker/network/files/local-kv.db
+        - /var/lib/containerd/io.containerd.grpc.v1.introspection/uuid
+
+    - name: Reset instance identity before stopping the builder
+      tags: [seal]
+      ansible.builtin.shell: |
+        set -eu
+        test ! -e /var/lib/docker/engine-id
+        test -z "$(find /etc/wireguard -name '*.conf' -print 2>/dev/null)"
+        test "$(passwd -S ubuntu | cut -d' ' -f2)" = L
+        apt-get clean
+        cloud-init clean --logs --seed
+        printf 'uninitialized\n' > /etc/machine-id
+        ln -sfn /etc/machine-id /var/lib/dbus/machine-id
+        find /etc/ssh -name 'ssh_host_*' -delete
+        find /home/ubuntu /root -name authorized_keys -delete
+        sync
+        fstrim /

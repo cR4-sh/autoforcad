@@ -1,0 +1,15 @@
+[Unit]
+Description=ForcAD team services
+Requires=docker.service
+After=docker.service wg-quick@game.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/ubuntu
+ExecStart=/home/ubuntu/services/start_all.sh
+StandardOutput=append:/home/ubuntu/services.log
+StandardError=inherit
+
+[Install]
+WantedBy=multi-user.target

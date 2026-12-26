@@ -1,39 +1,21 @@
 all:
+  vars:
+    ansible_user: ubuntu
+    ansible_ssh_common_args: '-F "{{ inventory_dir }}/ssh_config"'
+    ansible_python_interpreter: /usr/bin/python3
   hosts:
     jury:
-      ansible_host: ${jury_core_address}
-      ansible_port: 22
-      ansible_ssh_private_key: '{{ key }}'
-      ansible_user: ubuntu
+      ansible_host: ${public}
+      private_ip: ${ips.jury}
     forcad:
-      ansible_host: ${forcad_address}
-      ansible_port: 22
-      ansible_ssh_private_key: '{{ key }}'
-      ansible_user: ubuntu
+      ansible_host: ${ips.forcad}
     monitoring:
-      ansible_host: ${monitoring_address}
-      ansible_port: 22
-      ansible_ssh_private_key: '{{ key }}'
-      ansible_user: ubuntu
-%{ for id, addr in vulnbox_core_addrs ~}
-    vulnbox_core_${id + 1}:
-      ansible_host: ${addr}
-      ansible_port: 22
-      ansible_ssh_private_key: '{{ key }}'
-      ansible_user: ubuntu
-%{ endfor ~}
-%{ for id, addr in player_core_addrs ~}
-    player_core_${id + 1}:
-      ansible_host: ${addr}
-      ansible_port: 22
-      ansible_ssh_private_key: '{{ key }}'
-      ansible_user: ubuntu
-%{ endfor ~}
-%{ for id, addr in vulnbox_addrs ~}
-    vlnbx_${id + 1}:
-      ansible_host: ${addr}
-      ansible_port: 22
-      ansible_ssh_private_key: '{{ key }}'
-      ansible_user: ubuntu
-      vuln_pass: ${vulnbox_passwords[id]}
+      ansible_host: ${ips.monitoring}
+  children:
+    vulnboxes:
+      hosts:
+%{ for id in ids ~}
+        vlnbx_${id}:
+          ansible_host: ${ips["vlnbx_${id}"]}
+          team_id: ${id}
 %{ endfor ~}

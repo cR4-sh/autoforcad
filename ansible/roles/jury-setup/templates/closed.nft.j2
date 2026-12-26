@@ -1,0 +1,39 @@
+# wg-quick loads this transaction before bringing up the interface.
+table ip autoforcad
+delete table ip autoforcad
+table ip autoforcad {
+    chain input {
+        type filter hook input priority filter; policy accept;
+        iifname "wg0" drop
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+        iifname "wg0" oifname "wg0" jump game
+    }
+
+    # Empty on boot. open.yml changes only this chain in memory.
+    chain cross_team {
+    }
+
+    chain game {
+        ct state invalid drop
+        ip daddr 10.10.10.10 tcp dport 80 accept
+        ip saddr 10.10.10.10 ip daddr 10.80.0.0/16 accept
+        ip saddr 10.80.0.0/16 ip daddr 10.10.10.10 ct direction reply accept
+        ip saddr 10.10.10.10 ip daddr 10.60.0.0/16 ct direction reply accept
+{% for t in range(1, team_count + 1) %}
+        ip saddr 10.60.{{ t }}.0/24 ip daddr 10.80.{{ t }}.2 accept
+        ip saddr 10.80.{{ t }}.2 ip daddr 10.60.{{ t }}.0/24 ct direction reply accept
+{% endfor %}
+        jump cross_team
+    }
+
+    # Every new connection to a box presents its gateway IP, including box-to-box.
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+{% for t in range(1, team_count + 1) %}
+        iifname "wg0" oifname "wg0" ip daddr 10.80.{{ t }}.2 snat to 10.80.{{ t }}.1
+{% endfor %}
+    }
+}

@@ -1,79 +1,80 @@
 ---
+- name: Configure ForcAD
+  vars:
+    directory: /home/ubuntu/ForcAD_v1.5.0-rc-1
+  block:
+    - name: Extract ForcAD
+      ansible.builtin.unarchive:
+        src: ForcAD_v1.5.0-rc-1.zip
+        dest: /home/ubuntu/
+        creates: "{{ directory }}/control.py"
+      become: false
 
-  - name: Set hostname
-    become: true
-    ansible.builtin.hostname:
-      name: forcad
+    - name: Install the winter scoreboard before building nginx
+      ansible.builtin.copy:
+        src: scoreboard/
+        dest: "{{ directory }}/front/dist/"
+        mode: '0644'
+        directory_mode: '0755'
+      become: false
 
-  - name: Deliver vpn configs
-    become: true
-    copy:
-      src: "{{ juryvpnpath }}"
-      dest: "/etc/wireguard/"
-  
-  - name: Enable WireGuard on boot
-    become: true
-    systemd:
-      name: wg-quick@forcad
-      enabled: yes
+    - name: Install the training checkers and their Python requirements
+      ansible.builtin.unarchive:
+        src: checkers-26.tar.gz
+        dest: "{{ directory }}/"
+        mode: '0755'
+      become: false
 
-  - name: Start WireGuard service
-    become: true
-    systemd:
-      name: wg-quick@forcad
-      state: started
+    - name: Make the Python checker executable directly by ForcAD
+      ansible.builtin.lineinfile:
+        path: "{{ directory }}/checkers/pickme-full-house/checker.py"
+        line: '#!/usr/bin/env python3'
+        insertbefore: BOF
+        mode: '0755'
+      become: false
 
-  - name: Deliver ForcAD
-    copy:
-      src: ./ForcAD_v1.5.0-rc-1.zip
-      dest: /home/ubuntu/
+    - name: Render config and teams
+      ansible.builtin.template:
+        src: config.yml.j2
+        dest: "{{ directory }}/config.yml"
+        mode: '0600'
+      become: false
+      diff: false
+      vars:
+        teams_input: "{{ (lookup('file', playbook_dir + '/teams.yml') | from_yaml).teams }}"
 
-  - name: Install unzip
-    become: true
-    ansible.builtin.apt:
-      name: unzip
+    - name: Configure the ForcAD CLI
+      become: false
+      tags: [forcad_cli]
+      block:
+        - name: Install CLI dependencies
+          ansible.builtin.pip:
+            requirements: "{{ directory }}/cli/requirements.txt"
+            virtualenv: /home/ubuntu/venv
+            virtualenv_command: python3 -m venv
 
-  - name: unzip ForcAD
-    shell: unzip ~/ForcAD_v1.5.0-rc-1.zip
+        - name: Use the CLI virtualenv even when called with python3
+          ansible.builtin.copy:
+            src: control.py
+            dest: "{{ directory }}/control.py"
+            mode: '0755'
 
+        - name: Use the organizer's existing sudo access for the print_tokens Docker call
+          ansible.builtin.replace:
+            path: "{{ directory }}/cli/base/print_tokens.py"
+            regexp: "^        'docker', 'compose',"
+            replace: "        '/usr/bin/sudo', '-n', '/usr/bin/docker', 'compose',"
 
-  - name: Load teams list
-    ansible.builtin.include_vars:
-      file: "{{ teams_file }}"
-      name: teams_vars
+    - name: Generate the Compose file
+      ansible.builtin.command: /home/ubuntu/venv/bin/python control.py setup
+      args:
+        chdir: "{{ directory }}"
+      become: false
 
-  - name: Render forcad config
-    ansible.builtin.template:
-      src: templates/config.yml.j2
-      dest: "/home/ubuntu/ForcAD_v1.5.0-rc-1/config.yml"
-      mode: "0644"
-    vars:
-      teams_input: "{{ teams_vars.teams }}"
-
-
-  - name: Deliver checkers
-    copy:
-      src: ./checkers
-      dest: /home/ubuntu/ForcAD_v1.5.0-rc-1/
-  
-  - name: Chmod on checkers
-    shell: chmod -R o+rx ~/ForcAD_v1.5.0-rc-1/checkers/
-
-  - name: pip3 install requirements.txt
-    ansible.builtin.command:
-      cmd: "pip3 install -r {{ home }}ForcAD_v1.5.0-rc-1/cli/requirements.txt"
-  
-  - name: ForcAD setup
-    ansible.builtin.command:
-      cmd: "python3 {{ home }}ForcAD_v1.5.0-rc-1/control.py setup"
-
-  - name: Coffee break
-    ansible.builtin.pause:
-      minutes: 1
-  
-  - name: ForcAD build
-    shell: python3 {{ home }}ForcAD_v1.5.0-rc-1/control.py build
-    
-  - name: pull 3rd party images
-    community.docker.docker_compose_v2_pull:
-      project_src: "{{ home }}ForcAD_v1.5.0-rc-1"
+    - name: Build ForcAD without starting the game
+      ansible.builtin.shell: |
+        set -e
+        docker compose -f docker-compose-base.yml pull --ignore-buildable
+        /home/ubuntu/venv/bin/python control.py build
+      args:
+        chdir: "{{ directory }}"

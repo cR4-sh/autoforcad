@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ForcAD</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/index.f37e098d.css">
+  <link rel="stylesheet" href="/winter/board.css">
+  <script type="module" src="/assets/index.2e04400c.js"></script>
+</head>
+<body>
+  <video id="snow" autoplay muted loop playsinline poster="/winter/snow.webp" src="/winter/snow.mp4" aria-hidden="true"></video>
+  <noscript>Enable JavaScript to view the scoreboard.</noscript>
+  <div id="app"></div>
+  <script>
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const snow = document.getElementById('snow')
+      snow.removeAttribute('autoplay')
+      snow.pause()
+    }
+  </script>
+</body>
+</html>

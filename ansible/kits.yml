@@ -1,0 +1,13 @@
+---
+- name: Prepare WireGuard keys and team archives
+  hosts: localhost
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Generate configs in one local pass
+      ansible.builtin.command:
+        cmd: >-
+          {{ ansible_playbook_python }} vpn.py
+          {{ hostvars.jury.ansible_host }} {{ hostvars.jury.private_ip }}
+          {{ team_count }} {{ players_count }}
+        chdir: "{{ playbook_dir }}"

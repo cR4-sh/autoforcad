@@ -1,0 +1,54 @@
+---
+- name: Install the release on a clean builder
+  become: false
+  ansible.builtin.unarchive:
+    src: "{{ services_archive }}"
+    dest: /home/ubuntu/
+
+- name: Start Docker for the build
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+
+- name: Build the four stacks without starting containers or initializing databases
+  ansible.builtin.shell: |
+    set -euo pipefail
+    printf '%s\0' guzno merrywishes pickme-full-house pwnsql | xargs -0 -P 2 -n 1 bash -ec '
+      cd "$1"
+      docker compose build
+      for image in $(docker compose config --images); do
+        docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
+      done
+    ' build
+    docker builder prune --all --force
+    docker image prune --force
+    test -z "$(docker ps -aq)"
+    test -z "$(docker volume ls -q)"
+  args:
+    chdir: /home/ubuntu/services
+    executable: /bin/bash
+  register: build_result
+  retries: 1
+  delay: 5
+  until: build_result is succeeded
+
+- name: Install the offline startup script
+  ansible.builtin.copy:
+    src: start_all.sh
+    dest: /home/ubuntu/services/start_all.sh
+    owner: ubuntu
+    group: ubuntu
+    mode: '0755'
+
+- name: Record the service release for the deployment playbook
+  ansible.builtin.copy:
+    content: "{{ services_revision }}\n"
+    dest: /etc/autoforcad-vulnbox
+    mode: '0644'
+
+- name: Install the startup unit and leave it disabled until first deployment
+  tags: [startup]
+  ansible.builtin.copy:
+    src: autoforcad-services.service
+    dest: /etc/systemd/system/autoforcad-services.service
+    mode: '0644'

@@ -1,0 +1,3 @@
+flush chain ip autoforcad cross_team
+add rule ip autoforcad cross_team ip saddr { 10.60.0.0/16, 10.80.0.0/16 } ip daddr 10.80.0.0/16 accept
+add rule ip autoforcad cross_team ip saddr 10.80.0.0/16 ip daddr 10.60.0.0/16 ct direction reply accept

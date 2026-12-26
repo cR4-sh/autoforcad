@@ -1,0 +1,49 @@
+---
+- name: Prepare the standalone test box
+  hosts: testbox
+  become: true
+  gather_facts: false
+  vars:
+    ansible_user: ubuntu
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_ssh_private_key_file: "{{ key | expanduser }}"
+    services_archive: "{{ lookup('first_found', [playbook_dir + '/../testbox/services.tar.gz', playbook_dir + '/services.tar']) }}"
+    ansible_ssh_common_args: >-
+      -F /dev/null -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new
+      -o UserKnownHostsFile="{{ playbook_dir }}/../testbox/known_hosts"
+  tasks:
+    - ansible.builtin.import_tasks: ready.yml
+
+    - name: Install Docker when using a base Ubuntu image
+      when: not box_release.stat.exists
+      ansible.builtin.apt:
+        name: [docker.io, docker-compose-v2, docker-buildx]
+        update_cache: true
+        cache_valid_time: 3600
+        lock_timeout: 300
+        install_recommends: false
+
+    - ansible.builtin.include_role:
+        name: vb-setup
+
+    - name: Expose the test web service on the standard HTTP port
+      tags: [testbox_http]
+      block:
+        - ansible.builtin.stat:
+            path: /home/ubuntu/services/guzno/docker-compose.yml
+          register: guzno
+
+        - ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../testbox/guzno-http.{{ item }}"
+            dest: "/etc/systemd/system/guzno-http.{{ item }}"
+            mode: '0644'
+          loop: [service, socket]
+          when: guzno.stat.exists
+          register: http_units
+
+        - ansible.builtin.systemd:
+            name: guzno-http.socket
+            daemon_reload: "{{ http_units.changed }}"
+            enabled: true
+            state: started
+          when: guzno.stat.exists
